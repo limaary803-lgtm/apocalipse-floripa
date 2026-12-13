@@ -10,6 +10,8 @@ var food := 0
 var health := 100.0
 var clock := 0.0
 var rescued := false
+var mobile_direction := Vector2.ZERO
+var motion_clock := 0.0
 var survivor: Node3D
 var rng := RandomNumberGenerator.new()
 var materials := {}
@@ -69,12 +71,25 @@ func actor(pos: Vector3, shirt: Color, skin: Color) -> CharacterBody3D:
 	block(visual, Vector3(0,0.92,0), Vector3(.48,.55,.30), shirt)
 	block(visual, Vector3(0,1.48,0), Vector3(.51,.48,.47), skin)
 	block(visual, Vector3(0,1.73,0), Vector3(.54,.13,.49), Color("#372d25"))
+	var limbs: Array[Node3D] = []
 	for side in [-1,1]:
 		block(visual, Vector3(side*.12,1.52,.24), Vector3(.065,.07,.025), Color("#292d29"))
-		block(visual, Vector3(side*.15,.33,0), Vector3(.20,.58,.23), Color("#343b40"))
-		block(visual, Vector3(side*.15,.08,.05), Vector3(.22,.16,.33), Color("#282a29"))
-		block(visual, Vector3(side*.33,1.02,0), Vector3(.17,.35,.19), shirt)
-		block(visual, Vector3(side*.33,.76,0), Vector3(.15,.20,.17), skin)
+		block(visual, Vector3(side*.12,1.61,.24), Vector3(.11,.035,.025), Color("#392b25"))
+		var leg := Node3D.new()
+		visual.add_child(leg)
+		leg.position = Vector3(side*.15,.63,0)
+		block(leg, Vector3(0,-.25,0), Vector3(.20,.49,.23), Color("#343b40"), "cloth")
+		block(leg, Vector3(0,-.54,.05), Vector3(.22,.16,.33), Color("#282a29"))
+		limbs.append(leg)
+		var arm := Node3D.new()
+		visual.add_child(arm)
+		arm.position = Vector3(side*.33,1.15,0)
+		block(arm, Vector3(0,-.12,0), Vector3(.17,.28,.19), shirt,"cloth")
+		block(arm, Vector3(0,-.35,0), Vector3(.15,.20,.17), skin)
+		limbs.append(arm)
+	body.set_meta("limbs", limbs)
+	block(visual,Vector3(0,1.46,.25),Vector3(.065,.065,.06),skin)
+	block(visual,Vector3(0,1.36,.24),Vector3(.12,.025,.025),Color("#634a3b"))
 	block(visual, Vector3(0,1.0,-.22), Vector3(.34,.42,.18), Color("#66523d"), "wood")
 	body.set_meta("visual",visual)
 	return body
@@ -153,15 +168,40 @@ func _ready():
 	status.position = Vector2(18,18)
 	status.add_theme_font_size_override("font_size",20)
 	status.text = "APOCALIPSE FLORIPA 2.0"
+	add_mobile_controls(ui)
+
+func add_mobile_controls(ui: CanvasLayer):
+	var pad := Control.new()
+	ui.add_child(pad)
+	pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	pad.position += Vector2(20,-155)
+	for entry in [["▲",Vector2(48,0),Vector2(0,-1)],["◀",Vector2(0,48),Vector2(-1,0)],["▼",Vector2(48,48),Vector2(0,1)],["▶",Vector2(96,48),Vector2(1,0)]]:
+		var button := Button.new()
+		pad.add_child(button)
+		button.text = entry[0]
+		button.position = entry[1]
+		button.size = Vector2(46,46)
+		var vector: Vector2 = entry[2]
+		button.button_down.connect(func(): mobile_direction = vector)
+		button.button_up.connect(func(): mobile_direction = Vector2.ZERO)
+
+func animate_actor(body: CharacterBody3D, moving: bool):
+	var limbs: Array = body.get_meta("limbs", [])
+	for i in range(limbs.size()):
+		var limb := limbs[i] as Node3D
+		var sign_value := 1.0 if i == 0 or i == 3 else -1.0
+		limb.rotation.x = lerpf(limb.rotation.x, sin(motion_clock)*.55*sign_value if moving else 0.0, .25)
 
 func _physics_process(delta: float):
 	if health <= 0:
 		return
-	var input := Input.get_vector("ui_left","ui_right","ui_up","ui_down")
+	motion_clock += delta*10.0
+	var input := (Input.get_vector("ui_left","ui_right","ui_up","ui_down")+mobile_direction).limit_length(1.0)
 	var direction := Vector3(input.x+input.y,0,input.y-input.x).normalized()
 	player.velocity = direction*4.5
 	player.velocity.y = -1.0
 	player.move_and_slide()
+	animate_actor(player,direction.length()>.1)
 	if direction.length() > .1:
 		player.rotation.y = atan2(direction.x,direction.z)
 	for item in loot.duplicate():
@@ -178,6 +218,7 @@ func _physics_process(delta: float):
 			enemy.rotation.y = atan2(diff.x,diff.z)
 		enemy.velocity.y = -1
 		enemy.move_and_slide()
+		animate_actor(enemy,Vector2(enemy.velocity.x,enemy.velocity.z).length()>.1)
 		if not safe and diff.length()<1.1:
 			health -= delta*9
 	if food>=3 and player.position.distance_to(survivor.position)<2:
